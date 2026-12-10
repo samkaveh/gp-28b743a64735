@@ -309,6 +309,7 @@ th{color:var(--dim);font-weight:500;border-top:none}
     <div class="counter" id="cCount">0</div>
     <div class="bigtime" style="font-size:30px" id="cTime">60s</div>
     <div class="hear" id="cHear"><span class="dim">Heard:</span> <b id="cHeard">–</b> <span class="meter"><i id="cLevel"></i></span></div>
+    <div class="dim" style="text-align:center;font-size:12px;margin:-6px 0 10px" id="cInput">Input: default · <a href="#" id="cInSet" style="color:var(--amber2)">change</a></div>
     <button class="tapbtn" id="cTap">Start 1-minute changes</button>
     <div class="row" style="justify-content:center;margin-top:10px">
       <button class="btn" id="cReset">Reset</button>
@@ -371,6 +372,22 @@ th{color:var(--dim);font-weight:500;border-top:none}
 
 <!-- ============ TUNER ============ -->
 <section class="view" id="v-tuner">
+  <div class="card" id="inputCard">
+    <h3 style="margin-top:0">Audio input for the trainers</h3>
+    <p class="dim" style="font-size:13px">Used by the tuner, the listening chord counter and the chord check. Plug your interface in before you start, then pick it here.</p>
+    <div class="row">
+      <select id="inDev" class="grow"><option value="">Default input (iPad picks)</option></select>
+      <select id="inCh"><option value="mix">Both channels</option><option value="0">Input 1 / left</option><option value="1">Input 2 / right</option></select>
+      <button class="btn small" id="inTest">Test input</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <span class="dim" style="font-size:13px;width:84px">Sensitivity</span>
+      <input type="range" id="inGain" min="0" max="24" step="1" value="0" class="grow" style="width:auto">
+      <span class="mono" id="inGainVal" style="width:58px">+0 dB</span>
+    </div>
+    <div class="row" style="margin-top:8px"><span class="dim" style="font-size:13px;width:84px">Level</span><span class="meter grow" style="width:auto;height:12px"><i id="inLevel"></i></span></div>
+    <p class="dim" style="font-size:12px;margin-bottom:0" id="inHint">Play a chord. The bar should reach about halfway; if it stays low, raise the sensitivity (or the gain knob on your interface).</p>
+  </div>
   <div class="card">
     <div class="tunernote" id="tNote">–</div>
     <div class="dim" style="text-align:center" id="tFreq">Press Start and play one string</div>
@@ -1156,14 +1173,28 @@ var Mic = {
     if (this.an) return Promise.resolve(this);
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia)
       return Promise.reject(new Error("The microphone isn't allowed here. Open this page from an https web address in Safari or Chrome. A file opened from the Files app and the claude.ai viewer can't use the mic."));
-    return navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false, noiseSuppression:false, autoGainControl:false}}).then(function(st){
+    var cons = {echoCancellation:false, noiseSuppression:false, autoGainControl:false};
+    var dev = store.get("inDev", ""); if (dev) cons.deviceId = {exact: dev};
+    return navigator.mediaDevices.getUserMedia({audio:cons}).catch(function(err){
+      if (dev){ store.set("inDev",""); delete cons.deviceId; toast("The saved input isn't connected, so I'm using the default input"); return navigator.mediaDevices.getUserMedia({audio:cons}); }
+      throw err;
+    }).then(function(st){
       self.stream = st; var src = c.createMediaStreamSource(st);
       self.an = c.createAnalyser(); self.an.fftSize = 16384; self.an.smoothingTimeConstant = 0.5;
-      self.tbuf = new Float32Array(4096); self.fbuf = new Float32Array(self.an.frequencyBinCount);
-      src.connect(self.an); return self;
+      self.tbuf = new Float32Array(2048); self.fbuf = new Float32Array(self.an.frequencyBinCount);
+      self.gain = c.createGain(); self.gain.gain.value = Math.pow(10, (+store.get("inGain", 0))/20);
+      var ch = store.get("inCh", "mix");
+      if (ch === "mix") src.connect(self.gain);
+      else { var sp = c.createChannelSplitter(2); src.connect(sp); sp.connect(self.gain, Math.min(+ch, (src.channelCount||2)-1)); }
+      self.gain.connect(self.an); self.src = src;
+      var tr = st.getAudioTracks()[0]; self.label = (tr && tr.label) || "default input";
+      refreshInputs(); showInput();
+      tr && tr.addEventListener("ended", function(){ Mic.close(); toast("Audio input disconnected"); showInput(); });
+      return self;
     });
   },
-  close: function(){ if (this.stream) this.stream.getTracks().forEach(function(t){ t.stop(); }); this.stream=null; this.an=null; },
+  close: function(){ if (this.stream) this.stream.getTracks().forEach(function(t){ t.stop(); }); this.stream=null; this.an=null; this.full=null; },
+  reopen: function(){ var was = !!this.an; this.close(); return was ? this.open() : Promise.resolve(this); },
   level: function(){ // RMS of the latest 2048 samples
     if (!this.full) this.full = new Float32Array(this.an.fftSize);
     this.an.getFloatTimeDomainData(this.full);
@@ -1189,6 +1220,40 @@ var Mic = {
     return ch;
   }
 };
+function showInput(){
+  var t = Mic.an ? Mic.label : (store.get("inDevLabel","") || "default");
+  var ch = store.get("inCh","mix"), g = +store.get("inGain",0);
+  $("cInput").innerHTML = "Input: "+esc(t)+(ch!=="mix" ? " · ch "+(+ch+1) : "")+(g ? " · +"+g+" dB" : "")+" · <a href='#' id='cInSet' style='color:var(--amber2)'>change</a>";
+  $("cInSet").onclick = function(e){ e.preventDefault(); show("tuner"); setTimeout(function(){ $("inputCard").scrollIntoView({block:"start"}); }, 50); };
+}
+function refreshInputs(){
+  if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return;
+  navigator.mediaDevices.enumerateDevices().then(function(list){
+    var sel = $("inDev"), cur = store.get("inDev",""), n = 0;
+    sel.innerHTML = "<option value=''>Default input (iPad picks)</option>";
+    list.forEach(function(d){ if (d.kind !== "audioinput" || !d.deviceId || d.deviceId === "default") return; n++; sel.add(new Option(d.label || ("Input "+n), d.deviceId)); });
+    sel.value = cur; if (sel.value !== cur) sel.value = "";
+    if (!n || list.every(function(d){ return !d.label; })) $("inHint").textContent = "Tap Test input once and allow the microphone; then the inputs are listed by name.";
+  }).catch(function(){});
+}
+if (navigator.mediaDevices && navigator.mediaDevices.addEventListener) navigator.mediaDevices.addEventListener("devicechange", function(){ refreshInputs(); if (Mic.an) Mic.reopen(); });
+$("inDev").onchange = function(){ store.set("inDev", this.value); store.set("inDevLabel", this.value ? this.options[this.selectedIndex].text : ""); Mic.reopen().then(showInput).catch(function(e){ toast((e&&e.message)||"Couldn't open that input"); }); };
+$("inCh").onchange = function(){ store.set("inCh", this.value); Mic.reopen().then(showInput); };
+$("inGain").oninput = function(){ var g = +this.value; store.set("inGain", g); $("inGainVal").textContent = "+"+g+" dB"; if (Mic.gain) Mic.gain.gain.value = Math.pow(10, g/20); showInput(); };
+var inTest = {on:false, raf:0};
+$("inTest").onclick = function(){
+  var b = this; audio();
+  if (inTest.on){ inTest.on=false; cancelAnimationFrame(inTest.raf); b.textContent="Test input"; return; }
+  Mic.open().then(function(){
+    inTest.on = true; b.textContent = "Stop test";
+    (function loop(){ if (!inTest.on || !Mic.an) return; var l = Mic.level(); var pct = Math.min(100, l*400);
+      $("inLevel").style.width = pct+"%"; $("inLevel").style.background = pct>92 ? "var(--red)" : "var(--green)";
+      inTest.raf = requestAnimationFrame(loop); })();
+  }).catch(function(e){ toast((e&&e.message)||"Couldn't open the input"); });
+};
+$("inCh").value = store.get("inCh","mix"); $("inGain").value = store.get("inGain",0); $("inGainVal").textContent = "+"+store.get("inGain",0)+" dB";
+showInput(); refreshInputs();
+
 function chordPCs(name){ var c=CHORDS[name], pc={}; c.f.forEach(function(fr,s){ if (fr>=0) pc[(OPEN[s]+fr)%12]=1; }); return Object.keys(pc).map(Number); }
 function chordMatch(ch, name){
   var pcs = chordPCs(name), inside = 0, outside = 0, i;
@@ -1258,7 +1323,7 @@ $("cMode").addEventListener("click", function(e){
 $("cA").onchange = $("cB").onchange = function(){ if (!ch.run){ ch.n=0; } renderChanges(); };
 
 function listenLoop(){
-  if (!Mic.an) return;
+  if (!Mic.an){ if (ch.run || current === "changes") ch.raf = requestAnimationFrame(listenLoop); return; }
   var lvl = Mic.level();
   $("cLevel").style.width = Math.min(100, lvl*600)+"%";
   var a = $("cA").value, b = $("cB").value, heard = null;
@@ -1572,8 +1637,9 @@ function autoCorr(buf, sr){
 }
 function tunerLoop(){
   if (!tuner.on) return;
-  if (!Mic.an){ tuner.on=false; return; }
-  var f = Mic.level() > 0.004 ? Mic.pitch() : -1;
+  if (!Mic.an){ tuner.raf = requestAnimationFrame(tunerLoop); return; }
+  var lv = Mic.level(); $("inLevel").style.width = Math.min(100, lv*400)+"%";
+  var f = lv > 0.004 ? Mic.pitch() : -1;
   if (f > 60 && f < 1200){
     tuner.hist.push(f); if (tuner.hist.length>5) tuner.hist.shift();
     var sorted = tuner.hist.slice().sort(function(a,b){return a-b;}); f = sorted[Math.floor(sorted.length/2)];
