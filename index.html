@@ -462,6 +462,14 @@ th{color:var(--dim);font-weight:500;border-top:none}
         <button class="btn small" id="gpSolo">Others: on</button>
       </div>
       <div class="row" style="margin-top:8px">
+        <span class="dim" style="font-size:13px;width:52px" title="Delays the cursor so it matches what you hear">Sync</span>
+        <button class="btn small" id="gpSyncDn">−</button>
+        <input type="range" id="gpSync" min="0" max="600" step="10" value="150" class="grow" style="width:auto">
+        <button class="btn small" id="gpSyncUp">+</button>
+        <span class="mono" id="gpSyncVal" style="width:62px">150 ms</span>
+      </div>
+      <div class="faint" style="font-size:11px;margin-top:2px">Turn on Click and play. If the cursor hits a note before you hear it, move Sync right; if it's late, move it left.</div>
+      <div class="row" style="margin-top:8px">
         <button class="btn small" id="gpRamp">Speed-up loop: off</button>
         <span class="dim" style="font-size:12px">+5% each time the loop repeats, up to 100%</span>
       </div>
@@ -2080,7 +2088,7 @@ function initEngine(){
     gpMsg("Notation engine: "+((e&&e.message)||e), "err");
   });
   $("gpEngine").textContent = useWorker ? "Audio: background thread" : "Audio: main thread (compatibility mode)";
-  api.playerReady.on(function(){ gp.ready = true; applyMix(); setPlayBtn(); });
+  api.playerReady.on(function(){ gp.ready = true; hookSync(); applyMix(); setPlayBtn(); });
   api.soundFontLoaded && api.soundFontLoaded.on(function(){ window.__sfOK = true; if (!gp.ready && api.isReadyForPlayback){ gp.ready = true; applyMix(); } setPlayBtn(); });
   api.playerStateChanged.on(function(e){ gp.playing = e.state===1; setPlayBtn(); });
   api.playerPositionChanged.on(function(e){
@@ -2098,6 +2106,27 @@ function initEngine(){
   api.renderFinished.on(function(){ loadSF(); });
   return true;
 }
+// The player reports its position when it *produces* audio, not when it is heard (buffering plus the
+// output device add delay). Delay the position events by a calibrated amount so the cursor matches the sound.
+var syncMs = +store.get("gpSync", 150);
+function hookSync(){
+  try {
+    var em = api && api.player && api.player.positionChanged;
+    if (!em || em.__synced) return;
+    var orig = em.trigger;
+    em.trigger = function(ev){
+      var self = this;
+      if (syncMs <= 0) return orig.call(self, ev);
+      setTimeout(function(){ orig.call(self, ev); }, syncMs);
+    };
+    em.__synced = true;
+  } catch(e){}
+}
+function setSync(v){ syncMs = Math.max(0, Math.min(600, v)); store.set("gpSync", syncMs); $("gpSync").value = syncMs; $("gpSyncVal").textContent = syncMs+" ms"; }
+$("gpSync").oninput = function(){ setSync(+this.value); };
+$("gpSyncDn").onclick = function(){ setSync(syncMs-10); };
+$("gpSyncUp").onclick = function(){ setSync(syncMs+10); };
+setSync(syncMs);
 function fallbackToMain(why){
   if (gp.mode === "main") return;
   gp.mode = "main"; window.__sfOK = false; sfTries = 0; gp.ready = false;
@@ -2190,7 +2219,7 @@ $("gpLink").onchange = function(){
 $("gpTrack").onchange = function(){ if (!gp.score) return; gp.track = +this.value; applyView(gp.score); api.renderTracks([gp.score.tracks[gp.track]]); applyMix(); };
 $("gpView").onchange = function(){ if (!gp.score) return; applyView(gp.score); api.renderTracks([gp.score.tracks[gp.track]]); };
 $("gpZoom").onchange = function(){ if (!api) return; api.settings.display.scale = +this.value; api.updateSettings(); api.render(); };
-$("gpPlay").onclick = function(){ if (!api) return; stopAllMetro(); audio(); applyRange(); api.playPause(); };
+$("gpPlay").onclick = function(){ if (!api) return; stopAllMetro(); audio(); hookSync(); applyRange(); api.playPause(); };
 $("gpStop").onclick = function(){ if (api) api.stop(); };
 function setSpeed(p){ $("gpSpeed").value = p; $("gpSpeedVal").textContent = p+"%"; if (api) try { api.playbackSpeed = p/100; } catch(e){}
   if (gp.score) $("gpBpmShow").textContent = "♩="+Math.round((gp.score.tempo||120)*p/100); }
