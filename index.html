@@ -181,6 +181,8 @@ th{color:var(--dim);font-weight:500;border-top:none}
 .vcap{font-size:12px;color:var(--dim);margin:4px 0 8px;flex:1;min-width:150px}
 .viz .btn{margin:2px 6px 2px 0}
 .goal details{margin-top:6px} .goal summary{cursor:pointer;color:var(--amber2);font-size:14px}
+.notesbody{white-space:pre-wrap;max-height:38vh;overflow:auto;background:#14110f;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:8px;font-size:15px;line-height:1.55}
+#gpNotesBtn.has{border-color:var(--amber);color:var(--amber2)}
 @media (max-width:520px){.how{margin-left:0}}
 @media (prefers-reduced-motion:reduce){.viz *{animation:none!important}}
 @media (max-width:520px){.bigtime{font-size:46px}.bpm{font-size:54px}.months button b{font-size:15px}}
@@ -438,6 +440,15 @@ th{color:var(--dim);font-weight:500;border-top:none}
         <select id="gpTrack" class="grow"></select>
         <select id="gpView"><option value="tab">Tab</option><option value="both">Tab + notation</option></select>
         <select id="gpZoom"><option value="0.7">70%</option><option value="0.85" selected>85%</option><option value="1">100%</option><option value="1.2">120%</option></select>
+        <button class="btn small" id="gpNotesBtn">📝 Notes &amp; lyrics</button>
+      </div>
+      <div id="gpNotes" hidden>
+        <div class="row" style="margin-top:10px">
+          <b id="gpNotesTitle" class="grow"></b>
+          <label class="row" style="gap:6px;font-size:13px" id="gpLyrWrap"><input type="checkbox" id="gpLyr" checked> Lyrics &amp; text in the tab</label>
+        </div>
+        <div class="dim" style="font-size:13px" id="gpNotesMeta"></div>
+        <div id="gpNotesBody" class="notesbody"></div>
       </div>
     </div>
     <div id="atScroll"><div id="at"></div></div>
@@ -2118,7 +2129,7 @@ function initEngine(){
     }
     gp.lastTick = e.currentTick;
   });
-  api.scoreLoaded.on(function(score){ gp.score = score; fillTracks(score); });
+  api.scoreLoaded.on(function(score){ gp.score = score; fillTracks(score); fillNotes(score); });
   api.renderFinished.on(function(){ if (!gp.ready && api.isReadyForPlayback){ gp.ready = true; applyMix(); } setPlayBtn(); });
   if (api.midiLoaded) api.midiLoaded.on(function(){ if (!gp.ready && api.isReadyForPlayback){ gp.ready = true; applyMix(); } setPlayBtn(); });
   // the soundfont (inlined base64) is loaded once the player has been set up by the first render
@@ -2187,6 +2198,36 @@ function pickTrack(score){
   st.forEach(function(x, i){ if (!x.perc && x.notes > bestN){ bestN = x.notes; best = i; } });
   return best;
 }
+function fillNotes(score){
+  var info = [], body = "";
+  if (score.artist) info.push(score.artist);
+  if (score.album) info.push(score.album);
+  if (score.words) info.push("Words: "+score.words);
+  if (score.music) info.push("Music: "+score.music);
+  if (score.tab) info.push("Tab: "+score.tab);
+  $("gpNotesTitle").textContent = score.title || "Song notes";
+  $("gpNotesMeta").textContent = info.join(" · ");
+  var parts = [];
+  if (score.instructions) parts.push(score.instructions);
+  if (score.notices) parts.push(score.notices);
+  // lyrics attached to notes, collected per track so they can also be read as plain text
+  var t = score.tracks[gp.track], words = [];
+  if (t) t.staves.forEach(function(st){ st.bars.forEach(function(bar){ bar.voices.forEach(function(v){ v.beats.forEach(function(be){ if (be.lyrics) be.lyrics.forEach(function(l){ if (l) words.push(l); }); }); }); }); });
+  if (words.length) parts.push("Lyrics (from the notes):\n"+words.join(" ").replace(/\s+-\s+/g,"").replace(/\s+/g," "));
+  body = parts.join("\n\n").trim();
+  $("gpNotesBody").textContent = body || "This file has no song notes or lyrics.";   // file text is shown as plain text, never as markup
+  $("gpNotesBtn").classList.toggle("has", !!body);
+  $("gpNotesBtn").textContent = body ? "📝 Notes & lyrics •" : "📝 Notes & lyrics";
+  // open the panel by itself when the notes look like lyrics or tell you to open them
+  if (body && (words.length || /lyric|verse|chorus|press f5/i.test(body))) $("gpNotes").hidden = false;
+}
+$("gpNotesBtn").onclick = function(){ $("gpNotes").hidden = !$("gpNotes").hidden; };
+$("gpLyr").onchange = function(){
+  if (!api) return;
+  try { api.settings.notation.elements.set(AT.NotationElement.EffectLyrics, this.checked);
+        api.settings.notation.elements.set(AT.NotationElement.EffectText, this.checked);
+        api.updateSettings(); if (gp.score) api.renderTracks([gp.score.tracks[gp.track]]); } catch(e){}
+};
 function fillTracks(score){
   var s = $("gpTrack"); s.innerHTML="";
   var stats = trackStats(score);
@@ -2253,7 +2294,7 @@ $("gpLink").onchange = function(){
   var v = this.value; Object.keys(links).forEach(function(id){ if (links[id]===gp.key) delete links[id]; });
   if (v) links[v] = gp.key; store.set("links", links); renderSongPlan(); renderPlan(); toast(v?"Linked":"Unlinked");
 };
-$("gpTrack").onchange = function(){ if (!gp.score) return; gp.track = +this.value; applyView(gp.score); api.renderTracks([gp.score.tracks[gp.track]]); applyMix(); };
+$("gpTrack").onchange = function(){ if (!gp.score) return; gp.track = +this.value; applyView(gp.score); api.renderTracks([gp.score.tracks[gp.track]]); applyMix(); fillNotes(gp.score); };
 $("gpView").onchange = function(){ if (!gp.score) return; applyView(gp.score); api.renderTracks([gp.score.tracks[gp.track]]); };
 $("gpZoom").onchange = function(){ if (!api) return; api.settings.display.scale = +this.value; api.updateSettings(); api.render(); };
 $("gpPlay").onclick = function(){ if (!api) return; stopAllMetro(); audio(); hookSync(); applyRange(); if (gp.playing) setGate(false); api.playPause(); };
