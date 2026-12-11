@@ -223,6 +223,20 @@ th{color:var(--dim);font-weight:500;border-top:none}
 .goal details{margin-top:6px} .goal summary{cursor:pointer;color:var(--amber2);font-size:14px}
 .notesbody{white-space:pre-wrap;max-height:38vh;overflow:auto;background:#14110f;border:1px solid var(--line);border-radius:10px;padding:10px 12px;margin-top:8px;font-size:15px;line-height:1.55}
 #gpNotesBtn.has{border-color:var(--amber);color:var(--amber2)}
+.lane{position:relative;height:44px;border-radius:10px;background:var(--panel2);border:1px solid var(--line);overflow:hidden}
+.lane .marks b{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:rgba(255,255,255,.12)}
+.lane .marks b.beat{background:rgba(255,255,255,.35);width:3px}
+.lane .marks b.one{background:rgba(226,85,63,.7)}
+.lane .marks b.lit{background:var(--amber);box-shadow:0 0 12px var(--amber);width:6px;margin-left:-3px}
+.lane .marks b.one.lit{background:var(--red);box-shadow:0 0 12px var(--red)}
+.lane .head{position:absolute;top:0;bottom:0;width:2px;background:#fff;opacity:.8;left:0}
+.lane .hit{position:absolute;top:50%;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;border:2px solid rgba(0,0,0,.5)}
+.lane .hit.on{background:var(--green)} .lane .hit.near{background:var(--amber)} .lane .hit.off{background:var(--red)}
+.tlabel{font:700 20px/1.2 var(--mono);text-align:center;margin-top:8px;min-height:24px}
+.tlabel.on{color:var(--green)} .tlabel.near{color:var(--amber2)} .tlabel.off{color:#ff8a78}
+.tsum{text-align:center;font-size:13px;color:var(--dim);min-height:16px}
+.mirror .lane{width:min(520px,72vw);height:40px;margin:10px auto 0;background:rgba(0,0,0,.35);border-color:rgba(255,255,255,.2)}
+.mirror .tlabel{font-size:22px;text-shadow:0 1px 4px #000} .mirror .tsum{color:rgba(255,255,255,.8)}
 @media (max-width:520px){.how{margin-left:0}}
 @media (prefers-reduced-motion:reduce){.viz *{animation:none!important}}
 @media (max-width:520px){.bigtime{font-size:46px}.bpm{font-size:54px}.months button b{font-size:15px}}
@@ -314,6 +328,18 @@ th{color:var(--dim);font-weight:500;border-top:none}
       <select id="mSub"><option value="1">Quarter notes</option><option value="2">Eighths</option><option value="3">Triplets</option><option value="4">16ths</option><option value="sh">Shuffle</option></select>
       <label class="row" style="gap:6px"><input type="checkbox" id="mAcc" checked> Accent 1</label>
     </div>
+  </div>
+  <div class="card">
+    <h3 style="margin-top:0">Timing trainer</h3>
+    <p class="dim" style="font-size:13px;margin-top:0">Follow the playhead and play on the beat marks. With listening on, every note you play shows up as a dot: green = on the beat, amber = slightly off, red = clearly early or late.</p>
+    <div id="tmLaneHost"></div>
+    <div class="row" style="margin-top:10px">
+      <button class="btn" id="tmToggle">🎤 Listen to my playing</button>
+      <select id="tmTol"><option value="20">Tight (±20 ms)</option><option value="35">Normal (±35 ms)</option><option value="60">Relaxed (±60 ms)</option></select>
+      <button class="btn" id="tmCalib">Calibrate</button>
+      <span class="dim" style="font-size:12px" id="tmCalibVal"></span>
+    </div>
+    <p class="faint" style="font-size:12px;margin-bottom:0">Calibrate once per setup: press Calibrate and strum muted strings exactly on each of 8 clicks. This measures the delay of your iPad and interface. Use headphones or the guitar interface, so the speaker's click doesn't count as a note. Tip: turn the sound off with "Accent 1" unticked and the volume down to train with the visual guide only.</p>
   </div>
   <div class="card">
     <h3 style="margin-top:0">Speed trainer</h3>
@@ -595,7 +621,7 @@ th{color:var(--dim);font-weight:500;border-top:none}
   var orig = AudioNode.prototype.connect;
   window.__gates = [];
   AudioNode.prototype.connect = function(dest){
-    if (dest instanceof AudioDestinationNode && window.__gateOn && !this.__gate){
+    if (dest instanceof AudioDestinationNode && window.__gateOn && !this.__gate && !this.context.__mine){
       var ctx = this.context, g = ctx.__gateNode;
       if (!g){ g = ctx.createGain(); g.__gate = true; orig.call(g, dest); ctx.__gateNode = g; window.__gates.push(g); }
       var args = Array.prototype.slice.call(arguments); args[0] = g;
@@ -1182,7 +1208,7 @@ $("tabs").addEventListener("click", function(e){ var b=e.target.closest("button"
 // =========================================================================
 var ac = null;
 function audio(){
-  if (!ac) { var C = window.AudioContext || window.webkitAudioContext; ac = new C(); }
+  if (!ac) { var C = window.AudioContext || window.webkitAudioContext; ac = new C(); ac.__mine = true; }
   if (ac.state === "suspended") ac.resume();
   return ac;
 }
@@ -1231,9 +1257,9 @@ function playFrets(frets){ // array low→high, -1 muted
 // =========================================================================
 var Metro = {
   bpm: store.get("bpm", 80), beats: 4, sub: 1, shuffle:false, accent:true, running:false,
-  clickOn:true, onTick:null, queue:[], next:0, tick:0, timer:null, owner:null,
+  clickOn:true, onTick:null, queue:[], hist:[], next:0, tick:0, timer:null, owner:null,
   start: function(owner){
-    var c = audio(); this.stop(); this.owner = owner||"metro"; this.running = true; this.tick = 0; this.queue = [];
+    var c = audio(); this.stop(); this.owner = owner||"metro"; this.running = true; this.tick = 0; this.queue = []; this.hist = [];
     this.next = c.currentTime + 0.08; var self=this; this.timer = setInterval(function(){ self.schedule(); }, 25); this.schedule();
   },
   stop: function(){ this.running=false; clearInterval(this.timer); this.timer=null; this.queue=[]; },
@@ -1253,7 +1279,7 @@ var Metro = {
       if (this.clickOn) click(this.next, lvl);
       var ev = {t:this.next, tick:this.tick, inBar:inBar, beat:beatIdx, isBeat:isBeat, bar:Math.floor(this.tick/perBar)};
       if (this.onTick) this.onTick(ev);
-      this.queue.push(ev);
+      this.queue.push(ev); this.hist.push(ev); if (this.hist.length > 96) this.hist.shift();
       this.next += this.stepDur(); this.tick++;
     }
   }
@@ -1582,6 +1608,7 @@ function startStrum(){
     var ch = s.p[ev.inBar % s.p.length];
     if ($("sClick").checked && ev.isBeat) click(ev.t, ev.beat===0?2:1);
     if ($("sSound").checked && ch!==".") strumSound(ev.t, ch);
+    ev.expect = ch !== ".";
   };
   Metro.start("strum"); refreshMetroButtons();
 }
@@ -1615,6 +1642,21 @@ var Mic = {
       if (ch === "mix") src.connect(self.gain);
       else { var sp = c.createChannelSplitter(2); src.connect(sp); sp.connect(self.gain, Math.min(+ch, (src.channelCount||2)-1)); }
       self.gain.connect(self.an); self.src = src;
+      // note-start detector: energy jumps in 128-sample hops, timed on the audio clock
+      try {
+        var sp = c.createScriptProcessor(512, 1, 1), mute = c.createGain(); mute.gain.value = 0;
+        self.gain.connect(sp); sp.connect(mute); mute.connect(c.destination); self.sp = sp;
+        var hist = [0,0,0,0], lastOn = 0, hop = 128;
+        sp.onaudioprocess = function(e){
+          var d = e.inputBuffer.getChannelData(0), t0 = e.playbackTime - 2*d.length/c.sampleRate;
+          for (var o = 0; o + hop <= d.length; o += hop){
+            var en = 0; for (var i = o; i < o+hop; i++) en += d[i]*d[i]; en /= hop;
+            var prev = (hist[0]+hist[1]+hist[2]+hist[3])/4, t = t0 + o/c.sampleRate;
+            if (en > 4e-5 && en > prev*5 && t - lastOn > 0.09){ lastOn = t; onOnset(t); }
+            hist.shift(); hist.push(en);
+          }
+        };
+      } catch(err){}
       var tr = st.getAudioTracks()[0]; self.label = (tr && tr.label) || "default input";
       refreshInputs(); showInput();
       tr && tr.addEventListener("ended", function(){ Mic.close(); toast("Audio input disconnected"); showInput(); });
@@ -1648,6 +1690,135 @@ var Mic = {
     return ch;
   }
 };
+// =========================================================================
+// TIMING TRAINER: listens for each note you play and compares it with the beat
+// =========================================================================
+var Timing = {
+  on: false, calib: +store.get("tCalib", 0), tol: +store.get("tTol", 35), hits: [], lastOnset: 0,
+  env: [0,0,0], calibrating: null, lanes: [], last: null
+};
+// called by the microphone processor for every detected note start (t = audio-clock seconds)
+function onOnset(t){
+  if (Timing.calibrating){ calibHit(t); return; }
+  if (!Timing.on || !Metro.running) return;
+  var tc = t - Timing.calib/1000, best = null, bd = 1e9;
+  for (var i = Metro.hist.length-1; i >= 0; i--){
+    var ev = Metro.hist[i]; if (ev.expect === false) continue;
+    var d = tc - ev.t; if (Math.abs(d) < Math.abs(bd)){ bd = d; best = ev; }
+    if (ev.t < tc - 1.5) break;
+  }
+  if (!best) return;
+  var step = Metro.stepDur(); if (Math.abs(bd) > step*0.5 + 0.03) return;   // too far from any expected hit
+  var ms = Math.round(bd*1000), ad = Math.abs(ms);
+  var grade = ad <= Timing.tol ? "on" : ad <= Timing.tol*2 ? "near" : "off";
+  var hit = {t:tc, ms:ms, grade:grade, ev:best, note:"", when:performance.now()};
+  Timing.hits.push(hit); if (Timing.hits.length > 64) Timing.hits.shift();
+  Timing.last = hit;
+  // name the note a moment later, once it rings
+  setTimeout(function(){ try { if (Mic.an){ Mic.level(); var f = Mic.pitch(); if (f > 60 && f < 1100){ hit.note = nname(Math.round(69+12*Math.log2(f/440))); } } } catch(e){} renderTimingLabels(); }, 70);
+  renderTimingLabels();
+}
+function timingSummary(){
+  var h = Timing.hits.slice(-20); if (!h.length) return "";
+  var on = h.filter(function(x){ return x.grade==="on"; }).length, avg = Math.round(h.reduce(function(a,x){ return a+x.ms; },0)/h.length);
+  var tend = Math.abs(avg) < 8 ? "steady" : avg < 0 ? "rushing "+(-avg)+" ms" : "dragging "+avg+" ms";
+  return Math.round(on/h.length*100)+"% on the beat · "+tend;
+}
+function hitText(h){
+  if (!h) return "";
+  var w = h.grade==="on" ? "on the beat" : Math.abs(h.ms)+" ms "+(h.ms<0 ? "early" : "late");
+  return (h.note ? h.note+" · " : "")+w;
+}
+function renderTimingLabels(){
+  Timing.lanes.forEach(function(L){
+    if (L.label){ L.label.textContent = Timing.last ? hitText(Timing.last) : (Timing.on ? "Play along…" : ""); L.label.className = "tlabel "+(Timing.last ? Timing.last.grade : ""); }
+    if (L.sum) L.sum.textContent = timingSummary();
+  });
+}
+// a lane: one bar wide, beat marks, a playhead, and the recent hits as coloured dots
+function makeLane(host, opts){
+  var L = {host:host, el:el("div","lane"), dots:[], label:null, sum:null};
+  L.head = el("i","head"); L.el.appendChild(L.head);
+  L.marks = el("div","marks"); L.el.appendChild(L.marks);
+  host.appendChild(L.el);
+  if (!opts || opts.labels !== false){ L.label = el("div","tlabel"); L.sum = el("div","tsum"); host.appendChild(L.label); host.appendChild(L.sum); }
+  Timing.lanes.push(L); return L;
+}
+function laneFrame(){
+  if (ac && Metro.running){
+    var now = ac.currentTime, h = Metro.hist, barStart = null, perBar = Metro.ticksPerBar(), beatDur = 60/Metro.bpm, barDur = Metro.beats*beatDur;
+    for (var i = h.length-1; i >= 0; i--){ if (h[i].inBar === 0 && h[i].t <= now){ barStart = h[i].t; break; } }
+    Timing.lanes.forEach(function(L){
+      if (!L.el.isConnected || !L.el.offsetWidth) return;
+      // beat marks (rebuilt when the metre changes)
+      var key = Metro.beats+"/"+perBar+"/"+(Metro.owner||"");
+      if (L.key !== key){
+        L.key = key; L.marks.innerHTML = "";
+        for (var k = 0; k < perBar; k++){
+          var pos = (k/perBar)*100, isBeat = k % (Metro.shuffle?2:Metro.sub) === 0;
+          var m = el("b", isBeat ? (k===0 ? "beat one" : "beat") : "sub"); m.style.left = pos+"%"; L.marks.appendChild(m);
+        }
+      }
+      if (barStart === null) return;
+      var p = Math.min(1, Math.max(0, (now - barStart)/barDur));
+      L.head.style.left = (p*100)+"%";
+      // light the beat that's sounding
+      var cur = Math.floor(p*Metro.beats + 1e-6), marks = L.marks.querySelectorAll(".beat");
+      for (var j = 0; j < marks.length; j++) marks[j].classList.toggle("lit", j === cur && (now - barStart - cur*beatDur) < 0.12);
+      // hits from the last two bars, fading
+      var recent = Timing.hits.filter(function(x){ return now - x.t < barDur*2 && x.t >= barStart - barDur; });
+      while (L.dots.length < recent.length){ var d = el("i","hit"); L.el.appendChild(d); L.dots.push(d); }
+      L.dots.forEach(function(d, idx){
+        var x = recent[idx]; if (!x){ d.style.display = "none"; return; }
+        var rel = ((x.t - barStart) / barDur); rel = rel - Math.floor(rel);
+        d.style.display = ""; d.style.left = (rel*100)+"%"; d.className = "hit "+x.grade; d.style.opacity = x.t >= barStart ? 1 : 0.35;
+      });
+    });
+  }
+  requestAnimationFrame(laneFrame);
+}
+requestAnimationFrame(laneFrame);
+function setTiming(on){
+  if (on){
+    audio();
+    return Mic.open().then(function(){ Timing.on = true; Timing.hits = []; Timing.last = null; refreshTimingUI(); })
+      .catch(function(e){ toast((e && e.message) || "Microphone blocked"); Timing.on = false; refreshTimingUI(); });
+  }
+  Timing.on = false; refreshTimingUI(); return Promise.resolve();
+}
+function refreshTimingUI(){
+  var b = $("tmToggle"); if (b){ b.textContent = Timing.on ? "🎤 Listening: on" : "🎤 Listen to my playing"; b.classList.toggle("on", Timing.on); }
+  var c = $("tmCalibVal"); if (c) c.textContent = Timing.calib ? "Latency: "+Math.round(Timing.calib)+" ms" : "Not calibrated yet";
+  renderTimingLabels();
+}
+// calibration: 8 clicks; you strike muted strings exactly with each one; the median offset is the system's delay
+function startCalib(){
+  audio();
+  Mic.open().then(function(){
+    stopAllMetro(); Metro.beats = 4; Metro.sub = 1; Metro.shuffle = false; Metro.accent = true; Metro.clickOn = true; Metro.onTick = null;
+    Timing.calibrating = {raw:[], keep:Metro.bpm, started:0};
+    Metro.bpm = 80; Metro.start("calib"); refreshMetroButtons();
+    $("tmCalib").textContent = "Strum (muted) on each click…";
+    setTimeout(function(){ if (Timing.calibrating) finishCalib(); }, 14000);
+  }).catch(function(e){ toast((e && e.message) || "Microphone blocked"); });
+}
+function calibHit(t){
+  var c = Timing.calibrating, best = null, bd = 1e9;
+  Metro.hist.forEach(function(ev){ var d = t - ev.t; if (Math.abs(d) < Math.abs(bd)){ bd = d; best = ev; } });
+  if (!best || best.tick < 2) return;              // skip the first click while you find the beat
+  c.raw.push(bd*1000); $("tmCalib").textContent = "Strum on each click… "+c.raw.length+"/8";
+  if (c.raw.length >= 8) finishCalib();
+}
+function finishCalib(){
+  var c = Timing.calibrating; Timing.calibrating = null;
+  if (Metro.owner === "calib"){ Metro.stop(); Metro.bpm = c.keep; refreshMetroButtons(); }
+  $("tmCalib").textContent = "Calibrate";
+  if (c.raw.length < 5){ toast("Not enough strums heard. Check the input level and try again."); return; }
+  var r = c.raw.slice().sort(function(a,b){ return a-b; }), med = r[Math.floor(r.length/2)];
+  Timing.calib = Math.round(med); store.set("tCalib", Timing.calib); refreshTimingUI();
+  toast("Calibrated: "+Timing.calib+" ms of delay will be subtracted");
+}
+
 function showInput(){
   var t = Mic.an ? Mic.label : (store.get("inDevLabel","") || "default");
   var ch = store.get("inCh","mix"), g = +store.get("inGain",0);
@@ -1746,7 +1917,10 @@ function setHudMode(mode){
     btn("Reset", "sec", function(){ $("cReset").click(); });
     btn("Start", "go", function(){ $("cTap").click(); }, "hGo");
   } else if (mode === "metro" || mode === "strum"){
-    mid.innerHTML = "<div class='stat'><div class='big' id='hBig'></div><div class='"+(mode==="metro"?"dots":"slots")+"' id='hBeats'></div></div>";
+    mid.innerHTML = "<div class='stat' id='hStat'><div class='big' id='hBig'></div><div class='"+(mode==="metro"?"dots":"slots")+"' id='hBeats'></div></div>";
+    Timing.lanes = Timing.lanes.filter(function(L){ return L.host.isConnected; });
+    makeLane($("hStat")); renderTimingLabels();
+    btn(Timing.on ? "🎤 On" : "🎤 Off", "sec", function(){ setTiming(!Timing.on).then(function(){ setText("hMic", Timing.on ? "🎤 On" : "🎤 Off"); }); }, "hMic");
     btn("−5", "sec", function(){ setBpm(Metro.bpm-5); });
     btn("+5", "sec", function(){ setBpm(Metro.bpm+5); });
     btn("Start", "go", function(){ $(mode==="metro"?"mPlay":"sPlay").click(); }, "hGo");
@@ -2538,6 +2712,13 @@ $("bFile").onchange = function(){
 };
 viewHooks.log = renderLog;
 
+if (/[?&]debug\b/.test(location.search)) window.__tt = {Mic:Mic, Metro:Metro, Timing:Timing, ac:function(){ return audio(); }, setTiming:setTiming, startCalib:startCalib};
+// timing trainer controls (wired here, after the timing module is defined)
+makeLane($("tmLaneHost"));
+$("tmToggle").onclick = function(){ setTiming(!Timing.on); };
+$("tmTol").value = String(Timing.tol); $("tmTol").onchange = function(){ Timing.tol = +this.value; store.set("tTol", Timing.tol); };
+$("tmCalib").onclick = function(){ if (Timing.calibrating) finishCalib(); else startCalib(); };
+refreshTimingUI();
 // ---------------- boot ----------------
 setBpm(Metro.bpm);
 renderPlan(); renderSession(true); renderStrum(); fillShapes(); renderLog();
