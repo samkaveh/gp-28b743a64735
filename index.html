@@ -327,6 +327,7 @@ th{color:var(--dim);font-weight:500;border-top:none}
       <select id="mSig"><option value="4">4/4</option><option value="3">3/4</option><option value="2">2/4</option><option value="6">6/8</option></select>
       <select id="mSub"><option value="1">Quarter notes</option><option value="2">Eighths</option><option value="3">Triplets</option><option value="4">16ths</option><option value="sh">Shuffle</option></select>
       <label class="row" style="gap:6px"><input type="checkbox" id="mAcc" checked> Accent 1</label>
+      <label class="row" style="gap:6px"><input type="checkbox" id="mSound" checked> Click sound</label>
     </div>
   </div>
   <div class="card">
@@ -339,7 +340,7 @@ th{color:var(--dim);font-weight:500;border-top:none}
       <button class="btn" id="tmCalib">Calibrate</button>
       <span class="dim" style="font-size:12px" id="tmCalibVal"></span>
     </div>
-    <p class="faint" style="font-size:12px;margin-bottom:0">Calibrate once per setup: press Calibrate and strum muted strings exactly on each of 8 clicks. This measures the delay of your iPad and interface. Use headphones or the guitar interface, so the speaker's click doesn't count as a note. Tip: turn the sound off with "Accent 1" unticked and the volume down to train with the visual guide only.</p>
+    <p class="faint" style="font-size:12px;margin-bottom:0">Calibrate once per setup: press Calibrate and strum muted strings exactly on each of 8 clicks. This measures the delay of your iPad and interface. Use headphones or the guitar interface, so the speaker's click doesn't count as a note. To practise with the visual guide only, untick "Click sound" above.</p>
   </div>
   <div class="card">
     <h3 style="margin-top:0">Speed trainer</h3>
@@ -1542,7 +1543,7 @@ function buildBeatDots(){
 }
 function readMetroSettings(){
   Metro.beats = +$("mSig").value; var sub = $("mSub").value;
-  Metro.shuffle = sub==="sh"; Metro.sub = Metro.shuffle ? 1 : +sub; Metro.accent = $("mAcc").checked; Metro.clickOn = true;
+  Metro.shuffle = sub==="sh"; Metro.sub = Metro.shuffle ? 1 : +sub; Metro.accent = $("mAcc").checked; Metro.clickOn = $("mSound").checked;
   buildBeatDots();
 }
 var speedTr = {on:false};
@@ -1564,7 +1565,7 @@ rafSubs.push(function(ev){
 });
 $("mSlider").oninput = function(e){ setBpm(+e.target.value); };
 document.querySelectorAll("#v-metro [data-d]").forEach(function(b){ b.onclick=function(){ setBpm(Metro.bpm + (+b.dataset.d)); }; });
-["mSig","mSub","mAcc"].forEach(function(id){ $(id).onchange = function(){ readMetroSettings(); }; });
+["mSig","mSub","mAcc","mSound"].forEach(function(id){ $(id).onchange = function(){ readMetroSettings(); }; });
 var taps = [];
 $("mTap").onclick = function(){
   var t = performance.now(); if (taps.length && t - taps[taps.length-1] > 2000) taps = []; taps.push(t); if (taps.length>6) taps.shift();
