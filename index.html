@@ -237,6 +237,12 @@ th{color:var(--dim);font-weight:500;border-top:none}
 .tsum{text-align:center;font-size:13px;color:var(--dim);min-height:16px}
 .mirror .lane{width:min(520px,72vw);height:40px;margin:10px auto 0;background:rgba(0,0,0,.35);border-color:rgba(255,255,255,.2)}
 .mirror .tlabel{font-size:22px;text-shadow:0 1px 4px #000} .mirror .tsum{color:rgba(255,255,255,.8)}
+.hwhost{height:min(46vh,340px);border-radius:14px;overflow:hidden;background:#14110f;border:1px solid var(--line);margin-top:12px}
+.hwcanvas{display:block;width:100%;height:100%}
+.hwjudge{font:800 26px/1.2 system-ui;text-align:center;margin-top:10px;min-height:32px}
+.hwjudge.on{color:var(--green)} .hwjudge.near{color:var(--amber2)} .hwjudge.off{color:#ff8a78}
+.mirror .hwjudge{font-size:28px;text-shadow:0 2px 6px #000;margin:0}
+.mirror .tabstrip .hwcanvas{height:100%}
 @media (max-width:520px){.how{margin-left:0}}
 @media (prefers-reduced-motion:reduce){.viz *{animation:none!important}}
 @media (max-width:520px){.bigtime{font-size:46px}.bpm{font-size:54px}.months button b{font-size:15px}}
@@ -259,6 +265,7 @@ th{color:var(--dim);font-weight:500;border-top:none}
   <button data-v="fret">Fretboard</button>
   <button data-v="tuner">Tuner</button>
   <button data-v="songs">Songs (Guitar Pro)</button>
+  <button data-v="play">🎮 Play along</button>
   <button data-v="log">Log</button>
 </nav>
 
@@ -561,6 +568,32 @@ th{color:var(--dim);font-weight:500;border-top:none}
 </section>
 
 <!-- ============ LOG ============ -->
+<section class="view" id="v-play">
+  <div class="card">
+    <div class="row"><b id="hwSong" class="grow">No song loaded</b><button class="btn small" data-mirror>📷 Mirror</button></div>
+    <div class="row" style="margin-top:8px">
+      <select id="hwSample" class="grow"><option value="">Built-in songs…</option></select>
+      <button class="btn small" id="hwPick">Use a Guitar Pro file</button>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <div class="seg" id="hwModeBtns"><button data-m="play" class="active">🎸 Play along</button><button data-m="learn">🐢 Learn (waits for you)</button></div>
+      <label class="row" style="gap:6px;font-size:14px" id="hwMuteWrap"><input type="checkbox" id="hwMute"> Mute my part</label>
+      <label class="row" style="gap:6px;font-size:14px" id="hwHearWrap"><input type="checkbox" id="hwHear" checked> Play each note for me first</label>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <span class="dim" style="font-size:13px;width:52px">Speed</span><input type="range" id="hwSpeed" min="25" max="150" step="5" value="100" class="grow" style="width:auto"><span class="mono" id="hwSpeedVal" style="width:46px">100%</span>
+      <select id="hwZoom"><option value="110">Notes close</option><option value="150" selected>Normal spacing</option><option value="220">Notes far apart</option></select>
+    </div>
+  </div>
+  <div id="hwHost" class="hwhost"></div>
+  <div class="hwjudge" id="hwJudge">Play the notes as they reach the line</div>
+  <div class="tsum" id="hwStats"></div>
+  <div class="row" style="justify-content:center;margin-top:10px">
+    <button class="btn" id="hwRestart">↺ Restart</button>
+    <button class="btn primary" id="hwGo" style="min-width:140px">▶ Start</button>
+  </div>
+  <p class="dim" style="font-size:13px">Each gem is a note: its lane is the string (high e at the top, like tab) and the number is the fret. Play it as it crosses the orange line. The page listens through your interface or mic and scores each note: <b style="color:var(--green)">Perfect</b>, <b style="color:var(--amber2)">Good</b> (a little early or late), <b style="color:#ff8a78">Wrong note</b> or <b style="color:#ff8a78">Miss</b>. Every 8 notes in a row raises your multiplier, up to ×4. Timing uses your calibration from the Metronome page, and strictness follows its tolerance setting. In Learn mode the highway stops at every note until you play it.</p>
+</section>
 <section class="view" id="v-log">
   <div class="stats">
     <div class="stat"><b id="lStreak">0</b><span>day streak</span></div>
@@ -1701,6 +1734,7 @@ var Timing = {
 // called by the microphone processor for every detected note start (t = audio-clock seconds)
 function onOnset(t){
   if (Timing.calibrating){ calibHit(t); return; }
+  if (HW.active){ hwOnset(t); return; }
   if (!Timing.on || !Metro.running) return;
   var tc = t - Timing.calib/1000, best = null, bd = 1e9;
   for (var i = Metro.hist.length-1; i >= 0; i--){
@@ -1820,6 +1854,234 @@ function finishCalib(){
   toast("Calibrated: "+Timing.calib+" ms of delay will be subtracted");
 }
 
+// =========================================================================
+// PLAY ALONG: a scrolling note highway for any Guitar Pro file
+// =========================================================================
+// Built-in songs: public-domain melodies and original exercises, written in alphaTex
+// (fret.string.duration; string 1 = high e, 6 = low E).
+var SAMPLES = [
+ {id:"open", title:"Open strings warm-up", lvl:"Month 1", tempo:70, tex:"0.6.4 0.5.4 0.4.4 0.3.4 | 0.2.4 0.1.4 0.2.4 0.3.4 | 0.4.4 0.5.4 0.6.2 | 0.6.4 0.5.4 0.4.4 0.3.4 | 0.2.4 0.1.4 r.2"},
+ {id:"chrom", title:"Chromatic 1-2-3-4", lvl:"Month 1", tempo:70, tex:"1.6.4 2.6.4 3.6.4 4.6.4 | 1.5.4 2.5.4 3.5.4 4.5.4 | 1.4.4 2.4.4 3.4.4 4.4.4 | 1.3.4 2.3.4 3.3.4 4.3.4 | 1.2.4 2.2.4 3.2.4 4.2.4 | 1.1.4 2.1.4 3.1.4 4.1.4 | 4.1.4 3.1.4 2.1.4 1.1.4 | 4.2.4 3.2.4 2.2.4 1.2.4"},
+ {id:"emam", title:"Chord changes: Em ⇄ Am", lvl:"Month 1", tempo:70, tex:"(0.6 2.5 2.4 0.3 0.2 0.1).4 (0.6 2.5 2.4 0.3 0.2 0.1).4 (0.6 2.5 2.4 0.3 0.2 0.1).4 (0.6 2.5 2.4 0.3 0.2 0.1).4 | (0.5 2.4 2.3 1.2 0.1).4 (0.5 2.4 2.3 1.2 0.1).4 (0.5 2.4 2.3 1.2 0.1).4 (0.5 2.4 2.3 1.2 0.1).4 | (0.6 2.5 2.4 0.3 0.2 0.1).4 (0.6 2.5 2.4 0.3 0.2 0.1).4 (0.6 2.5 2.4 0.3 0.2 0.1).4 (0.6 2.5 2.4 0.3 0.2 0.1).4 | (0.5 2.4 2.3 1.2 0.1).4 (0.5 2.4 2.3 1.2 0.1).4 (0.5 2.4 2.3 1.2 0.1).1"},
+ {id:"gcd", title:"Chord changes: G – C – D", lvl:"Month 1", tempo:70, tex:"(3.6 2.5 0.4 0.3 0.2 3.1).2 (3.6 2.5 0.4 0.3 0.2 3.1).2 | (3.5 2.4 0.3 1.2 0.1).2 (3.5 2.4 0.3 1.2 0.1).2 | (0.4 2.3 3.2 2.1).2 (0.4 2.3 3.2 2.1).2 | (3.6 2.5 0.4 0.3 0.2 3.1).1 | (3.6 2.5 0.4 0.3 0.2 3.1).2 (3.6 2.5 0.4 0.3 0.2 3.1).2 | (3.5 2.4 0.3 1.2 0.1).2 (3.5 2.4 0.3 1.2 0.1).2 | (0.4 2.3 3.2 2.1).2 (0.4 2.3 3.2 2.1).2 | (3.6 2.5 0.4 0.3 0.2 3.1).1"},
+ {id:"ode", title:"Ode to Joy (Beethoven)", lvl:"Month 1–2", tempo:90, tex:"0.1.4 0.1.4 1.1.4 3.1.4 | 3.1.4 1.1.4 0.1.4 3.2.4 | 1.2.4 1.2.4 3.2.4 0.1.4 | 0.1.4{d} 3.2.8 3.2.2 | 0.1.4 0.1.4 1.1.4 3.1.4 | 3.1.4 1.1.4 0.1.4 3.2.4 | 1.2.4 1.2.4 3.2.4 0.1.4 | 3.2.4{d} 1.2.8 1.2.2"},
+ {id:"saints", title:"When the Saints Go Marching In (traditional)", lvl:"Month 1–2", tempo:100, tex:"r.4 1.2.4 0.1.4 1.1.4 | 3.1.1 | r.4 1.2.4 0.1.4 1.1.4 | 3.1.1 | r.4 1.2.4 0.1.4 1.1.4 | 3.1.2 0.1.2 | 1.2.2 0.1.2 | 3.2.1 | r.4 0.1.4 0.1.4 3.2.4 | 1.2.2 0.1.2 | 3.1.4 3.1.4 3.1.4 1.1.4 | 1.1.1 | r.4 0.1.4 1.1.4 3.1.4 | 0.1.2 1.2.2 | 3.2.2 1.2.2 | 1.2.1"},
+ {id:"power", title:"Power-chord rock riff (original)", lvl:"Month 2", tempo:96, tex:"(3.6 5.5).8 (3.6 5.5).8 (3.6 5.5).8 (3.6 5.5).8 (5.6 7.5).8 (5.6 7.5).8 (5.6 7.5).8 (5.6 7.5).8 | (7.6 9.5).8 (7.6 9.5).8 (5.6 7.5).8 (5.6 7.5).8 (3.6 5.5).4 r.4 | (3.6 5.5).8 (3.6 5.5).8 (3.6 5.5).8 (3.6 5.5).8 (5.6 7.5).8 (5.6 7.5).8 (5.6 7.5).8 (5.6 7.5).8 | (7.6 9.5).8 (7.6 9.5).8 (8.6 10.5).8 (7.6 9.5).8 (5.6 7.5).2"},
+ {id:"blues", title:"12-bar blues boogie in A (original)", lvl:"Month 3", tempo:96, tex:(function(){
+   function bar(s){ var r = s===5 ? ["0.5","2.4","4.4"] : s===4 ? ["0.4","2.3","4.3"] : ["0.6","2.5","4.5"];
+     var a = "("+r[0]+" "+r[1]+").8", b = "("+r[0]+" "+r[2]+").8"; return [a,a,b,b,a,a,b,b].join(" "); }
+   return [5,5,5,5,4,4,5,5,6,4,5,6].map(bar).join(" | "); })()},
+ {id:"pent", title:"A minor pentatonic, box 1", lvl:"Month 3", tempo:80, tex:"5.6.8 8.6.8 5.5.8 7.5.8 5.4.8 7.4.8 5.3.8 7.3.8 | 5.2.8 8.2.8 5.1.8 8.1.8 8.1.8 5.1.8 8.2.8 5.2.8 | 7.3.8 5.3.8 7.4.8 5.4.8 7.5.8 5.5.8 8.6.8 5.6.8 | 5.5.1"},
+ {id:"lick", title:"Blues lick with a bend (original)", lvl:"Month 4", tempo:80, tex:"8.2.8 5.2.8 7.3.4 5.3.8 7.4.8 5.4.4 | 7.3.4 5.3.8 7.4.8 7.4.2 | 5.1.8 8.2.8 5.2.8 7.3.8 5.3.8 7.4.8 5.4.4 | 7.4.4 5.5.4 5.5.2"}
+];
+var HW = {mode:"play", events:[], idx:0, playing:false, tick:0, perf:0, rate:0, score:0, streak:0, best:0, hits:0, judged:0,
+  pending:null, waiting:false, lastJ:null, pxPerBeat:150, canvas:null, ctx:null, mute:false, hear:true, raf:0, tempo:[], dpr:1};
+var LANE_COL = ["#c77dff","#4cc9f0","#7cc47f","#f2a33a","#ffd166","#e2553f","#bbbbbb"];
+// Build the list of note events from the player's playback map (follows repeats) or, before it exists, the score itself.
+function hwBuild(){
+  HW.events = []; HW.tempo = []; HW.idx = 0;
+  if (!gp.score) return;
+  var t = gp.score.tracks[gp.track], st = t.staves[0], nStr = (st.tuning && st.tuning.length) || 6;
+  var lookup = api && api.tickCache && api.tickCache.masterBars && api.tickCache.masterBars.length ? api.tickCache.masterBars : null;
+  var plays = lookup ? lookup.map(function(m){ return {start:m.start, mb:m.masterBar.index, tempo:m.tempo || (m.tempoChanges && m.tempoChanges[0] && m.tempoChanges[0].tempo) || gp.score.tempo}; })
+                     : gp.score.masterBars.map(function(mb){ return {start:mb.start, mb:mb.index, tempo:null}; });
+  var tempo = gp.score.tempo;
+  plays.forEach(function(pl){
+    var mb = gp.score.masterBars[pl.mb]; if (mb.tempoAutomation) tempo = mb.tempoAutomation.value; if (pl.tempo) tempo = pl.tempo;
+    HW.tempo.push([pl.start, tempo]);
+    var bar = st.bars[pl.mb]; if (!bar) return;
+    var off = pl.start - mb.start;
+    bar.voices.forEach(function(v){ v.beats.forEach(function(be){
+      if (be.isRest || !be.notes.length) return;
+      var notes = be.notes.filter(function(n){ return !n.isTieDestination; });
+      if (!notes.length) return;
+      HW.events.push({tick: off + be.absolutePlaybackStart, dur: be.playbackDuration, bar: pl.mb+1,
+        notes: notes.map(function(n){ return {lane: nStr - n.string, fret: n.fret, midi: n.realValue, dead: n.isDead}; }), state: 0});
+    }); });
+  });
+  HW.events.sort(function(a,b){ return a.tick - b.tick; });
+  HW.nStr = nStr; HW.barTicks = plays.map(function(p){ return p.start; });
+  hwReset();
+}
+function tempoAt(tick){ var tp = gp.score ? gp.score.tempo : 120; for (var i=0;i<HW.tempo.length;i++){ if (HW.tempo[i][0] <= tick) tp = HW.tempo[i][1]; else break; } return tp; }
+function ticksPerMs(tick){ return tempoAt(tick)/60*960*(+$("gpSpeed").value/100)/1000; }
+function hwReset(){ HW.events.forEach(function(e){ e.state = 0; }); HW.idx = 0; HW.score = 0; HW.streak = 0; HW.best = 0; HW.hits = 0; HW.judged = 0; HW.lastJ = null; HW.waiting = false;
+  HW.tick = HW.events.length ? Math.max(0, HW.events[0].tick - 1920) : 0; HW.perf = performance.now(); hwStats(); }
+// current position in ticks
+function hwNow(){
+  if (HW.mode === "play"){
+    if (HW.pre){ var pn = performance.now(); if (pn < HW.pre.end) return -HW.pre.ticks + (pn - HW.pre.t0) * HW.pre.rate; HW.pre = null; HW.tick = 0; HW.perf = pn; }
+    if (!gp.playing) return HW.tick;
+    return HW.tick + (performance.now() - HW.perf) * ticksPerMs(HW.tick);
+  }
+  // learn mode: our own clock that stops at the next note until it's played
+  if (!HW.playing) return HW.tick;
+  var t = HW.tick + (performance.now() - HW.perf) * ticksPerMs(HW.tick);
+  var nx = HW.events[HW.idx];
+  if (nx && t >= nx.tick){ t = nx.tick; if (!HW.waiting){ HW.waiting = true; if (HW.hear) hwHear(nx); } HW.tick = t; HW.perf = performance.now(); }
+  return t;
+}
+function hwHear(e){ var c = audio(), t0 = c.currentTime + 0.02; e.notes.forEach(function(n, i){ pluck(n.midi, t0 + i*0.012, 0.35); }); }
+// judge a note start heard by the microphone (t = audio-clock seconds)
+function hwOnset(t){
+  if (!HW.active) return;
+  var perfAt = performance.now() - (audio().currentTime - t)*1000 - Timing.calib;
+  var now = hwNow(), tickAt = now - (performance.now() - perfAt) * ticksPerMs(now);
+  var tol = Timing.tol, win = Math.max(140, tol*3);
+  // candidate: the nearest unjudged event within the window
+  var best = null, bd = 1e9;
+  for (var i = Math.max(0, HW.idx-3); i < Math.min(HW.events.length, HW.idx+6); i++){
+    var e = HW.events[i]; if (e.state) continue;
+    var ms = (tickAt - e.tick) / ticksPerMs(e.tick);
+    if (HW.mode === "learn" && i === HW.idx && HW.waiting) ms = 0;   // in learn mode timing doesn't count
+    if (Math.abs(ms) < Math.abs(bd) && Math.abs(ms) <= win){ bd = ms; best = e; }
+  }
+  if (!best) return;
+  // check the pitch a moment later, once the note rings
+  setTimeout(function(){
+    if (best.state) return;
+    var ok = hwPitchOK(best);
+    if (!ok){ if (HW.mode === "play"){ hwJudge(best, "wrong", bd); } else { HW.lastJ = {t:"Not quite, try again", c:"off", at:performance.now()}; hwStats(); } return; }
+    var grade = HW.mode === "learn" ? "perfect" : Math.abs(bd) <= tol ? "perfect" : "good";
+    hwJudge(best, grade, bd);
+    if (HW.mode === "learn" && best === HW.events[HW.idx]){ HW.waiting = false; HW.tick = best.tick + 1; HW.perf = performance.now(); }
+  }, 70);
+}
+function hwPitchOK(e){
+  if (!Mic.an) return true;
+  var real = e.notes.filter(function(n){ return !n.dead; });
+  if (!real.length) return true;                     // muted/dead notes: any strike counts
+  Mic.level();
+  if (real.length === 1){
+    var f = Mic.pitch(); if (!(f > 55 && f < 1400)) return false;
+    var m = 69 + 12*Math.log2(f/440), d = m - real[0].midi, r = Math.round(d);
+    return Math.abs(d - r) < 0.5 && r % 12 === 0;      // right note (octave slips from overtones allowed)
+  }
+  var ch = Mic.chroma(), pcs = {}, inside = 0, cover = 0, n = 0;
+  real.forEach(function(nt){ pcs[nt.midi % 12] = 1; });
+  Object.keys(pcs).forEach(function(p){ n++; inside += ch[p]; if (ch[p] > 0.05) cover++; });
+  return inside > 0.45 && cover >= Math.ceil(n*0.6);
+}
+function hwJudge(e, grade, ms){
+  if (window.__hw) (window.__hwLog = window.__hwLog || []).push({tick:e.tick, midi:e.notes.map(function(n){return n.midi;}).join("+"), grade:grade, ms:Math.round(ms), heard: (function(){ try { Mic.level(); var f = Mic.pitch(); return f>0 ? Math.round((69+12*Math.log2(f/440))*10)/10 : -1; } catch(x){ return "?"; } })()});
+  e.state = grade === "perfect" ? 1 : grade === "good" ? 2 : 3; HW.judged++;
+  if (grade === "perfect" || grade === "good"){ HW.hits++; HW.streak++; HW.best = Math.max(HW.best, HW.streak);
+    var mult = Math.min(4, 1 + Math.floor(HW.streak/8)); HW.score += (grade === "perfect" ? 100 : 50) * mult; }
+  else HW.streak = 0;
+  var txt = grade === "perfect" ? "Perfect" : grade === "good" ? (ms < 0 ? "Good · early" : "Good · late") : grade === "wrong" ? "Wrong note" : "Miss";
+  HW.lastJ = {t:txt, c: grade === "perfect" ? "on" : grade === "good" ? "near" : "off", at:performance.now()};
+  e.flash = performance.now(); hwStats();
+}
+function hwStats(){
+  var acc = HW.judged ? Math.round(HW.hits/HW.judged*100) : 0, mult = Math.min(4, 1 + Math.floor(HW.streak/8));
+  var s = HW.score+" pts · streak "+HW.streak+(mult>1?" (×"+mult+")":"")+" · "+acc+"% hit";
+  ["hwStats","hHwStats"].forEach(function(id){ var x = $(id); if (x) x.textContent = s; });
+  ["hwJudge","hHwJudge"].forEach(function(id){ var x = $(id); if (!x) return; x.textContent = HW.lastJ ? HW.lastJ.t : (HW.mode === "learn" ? "Play each note when the highway stops" : "Play the notes as they reach the line"); x.className = "hwjudge "+(HW.lastJ ? HW.lastJ.c : ""); });
+}
+// drawing
+function hwAttach(host){
+  if (!HW.canvas){ HW.canvas = el("canvas","hwcanvas"); HW.ctx = HW.canvas.getContext("2d"); }
+  host.appendChild(HW.canvas); hwResize();
+}
+function hwResize(){ if (!HW.canvas) return; var r = HW.canvas.getBoundingClientRect(), d = window.devicePixelRatio || 1; HW.dpr = d;
+  HW.canvas.width = Math.max(1, Math.round(r.width*d)); HW.canvas.height = Math.max(1, Math.round(r.height*d)); }
+window.addEventListener("resize", hwResize);
+function rr(c, x, y, w, h, r){ c.beginPath(); c.moveTo(x+r,y); c.arcTo(x+w,y,x+w,y+h,r); c.arcTo(x+w,y+h,x,y+h,r); c.arcTo(x,y+h,x,y,r); c.arcTo(x,y,x+w,y,r); c.closePath(); }
+function hwDraw(){
+  HW.raf = requestAnimationFrame(hwDraw);
+  HW.active = current === "play" || (!$("mirror").hidden && Cam.mode === "hw");
+  if (!HW.active || !HW.canvas || !HW.canvas.isConnected) return;
+  var c = HW.ctx, d = HW.dpr, W = HW.canvas.width, H = HW.canvas.height;
+  if (!W || W < 10){ hwResize(); return; }
+  var now = hwNow(), n = HW.nStr || 6, top = 10*d, laneH = (H - 20*d)/n, hitX = W*0.18;
+  var pxPerTick = HW.pxPerBeat*d/960, minT = now - hitX/pxPerTick, maxT = now + (W-hitX)/pxPerTick;
+  c.clearRect(0,0,W,H);
+  c.fillStyle = "rgba(15,13,11,0.72)"; c.fillRect(0,0,W,H);
+  // strings
+  for (var s=0; s<n; s++){ var y = top + (s+0.5)*laneH; c.strokeStyle = "rgba(255,255,255,"+(0.18+s*0.03)+")"; c.lineWidth = (1+s*0.35)*d; c.beginPath(); c.moveTo(0,y); c.lineTo(W,y); c.stroke();
+    c.fillStyle = "rgba(255,255,255,.45)"; c.font = (11*d)+"px system-ui"; c.fillText(nname(((gp.score && gp.score.tracks[gp.track].staves[0].tuning) || [64,59,55,50,45,40])[s] || 40), 4*d, y - 4*d); }
+  // bar lines
+  (HW.barTicks||[]).forEach(function(bt){ if (bt < minT || bt > maxT) return; var x = hitX + (bt-now)*pxPerTick; c.fillStyle = "rgba(255,255,255,.14)"; c.fillRect(x, top, 2*d, laneH*n); });
+  // hit line
+  c.fillStyle = "rgba(242,163,58,.25)"; c.fillRect(hitX-14*d, top, 28*d, laneH*n);
+  c.fillStyle = "#f2a33a"; c.fillRect(hitX-1.5*d, top-6*d, 3*d, laneH*n+12*d);
+  // notes (find the first visible with a moving index)
+  var ev = HW.events, pn = performance.now();
+  // auto-miss in play mode
+  if (HW.mode === "play" && gp.playing){ var missMs = Math.max(140, Timing.tol*3);
+    while (HW.idx < ev.length && ev[HW.idx].tick < now - missMs*ticksPerMs(now)){ if (!ev[HW.idx].state) hwJudge(ev[HW.idx], "miss", 0); HW.idx++; } }
+  if (HW.mode === "learn"){ while (HW.idx < ev.length && ev[HW.idx].state) HW.idx++; }
+  for (var i = Math.max(0, HW.idx-12); i < ev.length; i++){
+    var e = ev[i]; if (e.tick > maxT) break; if (e.tick + e.dur < minT) continue;
+    var x = hitX + (e.tick-now)*pxPerTick, len = Math.max(0, e.dur*pxPerTick - 6*d);
+    e.notes.forEach(function(nt){
+      var y = top + (nt.lane+0.5)*laneH, col = LANE_COL[nt.lane] || "#ccc", gh = Math.min(30*d, laneH*0.8), gw = Math.max(28*d, gh);
+      if (len > gw){ c.fillStyle = col; c.globalAlpha = e.state === 3 ? 0.15 : 0.35; c.fillRect(x, y - 3*d, len, 6*d); c.globalAlpha = 1; }
+      var fill = e.state === 1 || e.state === 2 ? "#7cc47f" : e.state === 3 ? "#5a4a4a" : col;
+      rr(c, x - gw/2, y - gh/2, gw, gh, 8*d); c.fillStyle = fill; c.fill();
+      if (e.flash && pn - e.flash < 300){ c.strokeStyle = "rgba(255,255,255,"+(1-(pn-e.flash)/300)+")"; c.lineWidth = 4*d; rr(c, x-gw/2-4*d, y-gh/2-4*d, gw+8*d, gh+8*d, 10*d); c.stroke(); }
+      c.fillStyle = e.state === 3 ? "#bbb" : "#111"; c.font = "800 "+Math.round(gh*0.62)+"px ui-monospace,Menlo,monospace"; c.textAlign = "center"; c.textBaseline = "middle";
+      c.fillText(nt.dead ? "×" : String(nt.fret), x, y + 1*d); c.textAlign = "start"; c.textBaseline = "alphabetic";
+    });
+  }
+  // waiting hint
+  if (HW.mode === "learn" && HW.waiting){ c.fillStyle = "rgba(255,255,255,.9)"; c.font = "700 "+(14*d)+"px system-ui"; c.fillText("Waiting for you…", hitX + 18*d, top + 16*d); }
+  if (HW.mode === "learn" && HW.playing && HW.idx >= ev.length){ HW.playing = false; toast("Finished! Accuracy "+(HW.judged?Math.round(HW.hits/HW.judged*100):0)+"%"); hwButtons(); }
+}
+requestAnimationFrame(hwDraw);
+// follow the player (play mode). Position events are already shifted by the Sync setting.
+function hwFollow(e){ if (HW.mode === "play"){ HW.tick = e.currentTick; HW.perf = performance.now(); } }
+function hwStart(){
+  if (!gp.score){ toast("Choose a song first"); return; }
+  if (!HW.events.length) hwBuild();
+  audio();
+  Mic.open().catch(function(e){ toast((e && e.message) || "Microphone blocked: the highway runs, but can't score you"); });
+  if (HW.mode === "play"){
+    if (!api) return;
+    if (gp.playing || HW.pre){ HW.pre = null; api.pause(); setTimeout(hwButtons, 50); return; }
+    stopAllMetro(); applyMix(); hwApplyMute(); hookSync();
+    var fromStart = (api.tickPosition || 0) < 10;
+    if (!fromStart){ api.play(); setTimeout(hwButtons, 50); return; }
+    // one bar of count-in: gems scroll toward the line with clicks, then the music starts in time
+    var beats = (gp.score.masterBars[0] && gp.score.masterBars[0].timeSignatureNumerator) || 4;
+    var rate = ticksPerMs(0), beatMs = 960 / rate, total = beats * beatMs, c = audio(), t0 = performance.now();
+    HW.pre = {t0:t0, end:t0 + total, ticks:beats*960, rate:rate};
+    for (var k = 0; k < beats; k++) click(c.currentTime + 0.03 + k*beatMs/1000, k === 0 ? 2 : 1);
+    setTimeout(function(){ if (HW.pre){ HW.tick = 0; HW.perf = HW.pre.end; api.play(); } }, Math.max(0, total - syncMs));
+    setTimeout(hwButtons, 50);
+    return;
+  } else {
+    if (gp.playing && api) api.pause();
+    HW.playing = !HW.playing; HW.perf = performance.now(); if (!HW.playing) HW.waiting = HW.waiting;
+  }
+  setTimeout(hwButtons, 50);
+}
+function hwRestart(){
+  HW.pre = null; if (api) api.stop();
+  hwBuild(); HW.playing = false; hwButtons();
+}
+function hwApplyMute(){ if (!api || !gp.score) return; try { api.changeTrackMute([gp.score.tracks[gp.track]], HW.mute && HW.mode === "play"); } catch(e){} }
+function hwButtons(){
+  var playing = HW.mode === "play" ? (gp.playing || !!HW.pre) : HW.playing;
+  ["hwGo","hHwGo"].forEach(function(id){ var b = $(id); if (b) b.textContent = playing ? "❚❚ Pause" : "▶ Start"; });
+  $("hwModeBtns").querySelectorAll("button").forEach(function(b){ b.classList.toggle("active", b.dataset.m === HW.mode); });
+  $("hwMute").checked = HW.mute; $("hwHear").checked = HW.hear;
+  $("hwMuteWrap").style.display = HW.mode === "play" ? "" : "none"; $("hwHearWrap").style.display = HW.mode === "learn" ? "" : "none";
+  $("hwSong").textContent = gp.score ? (gp.score.title || "Song")+" · "+(gp.score.tracks[gp.track].name || "Track "+(gp.track+1)) : "No song loaded";
+  $("hwSpeedVal").textContent = $("gpSpeed").value+"%"; $("hwSpeed").value = $("gpSpeed").value;
+}
+function hwSetMode(m){ if (m === HW.mode) return; if (api && gp.playing) api.pause(); HW.mode = m; HW.playing = false; hwApplyMute(); hwReset(); hwButtons(); }
+// a built-in song: build the score from alphaTex and open it in the player
+function loadSample(id){
+  var sm = SAMPLES.filter(function(x){ return x.id === id; })[0]; if (!sm) return;
+  if (!initEngine()) return;
+  var score;
+  try { score = AT.importer.ScoreLoader.loadAlphaTex('\\title "'+sm.title.replace(/"/g,"'")+'" \\tempo '+sm.tempo+' . '+sm.tex, api.settings); }
+  catch(e){ toast("Couldn't build "+sm.title+": "+e.message); return; }
+  score.tracks.forEach(function(t){ t.name = "Guitar"; t.playbackInfo.program = 27; });   // clean electric guitar sound
+  openScore(score, sm.title, "builtin:"+id, function(){ loadSample(id); });
+}
+
 function showInput(){
   var t = Mic.an ? Mic.label : (store.get("inDevLabel","") || "default");
   var ch = store.get("inCh","mix"), g = +store.get("inGain",0);
@@ -1867,8 +2129,8 @@ function chordMatch(ch, name){
 // small overlay for whatever you're practising. Video stays on the device.
 // =========================================================================
 var Cam = {stream:null, flip:true, mode:"session", lock:null, idleT:0, raf:0, beat:-1, slot:-1, last:{}};
-var HMODES = [["session","Session"],["changes","Chord changes"],["metro","Metronome"],["strum","Strumming"],["tuner","Tuner"],["songs","Song"]];
-var VIEW2MODE = {plan:"session", session:"session", changes:"changes", metro:"metro", strum:"strum", tuner:"tuner", songs:"songs"};
+var HMODES = [["hw","🎮 Play along"],["session","Session"],["changes","Chord changes"],["metro","Metronome"],["strum","Strumming"],["tuner","Tuner"],["songs","Song"]];
+var VIEW2MODE = {plan:"session", session:"session", changes:"changes", metro:"metro", strum:"strum", tuner:"tuner", songs:"songs", play:"hw"};
 function openMirror(){
   var m = $("mirror");
   if (!m.hidden) return;
@@ -1903,13 +2165,23 @@ function returnTab(){ if (tabHome){ tabHome.parentNode.insertBefore($("atScroll"
 
 function setHudMode(mode){
   Cam.mode = mode; Cam.last = {};
-  if (current !== mode && mode !== "session") show(mode); else if (mode === "session" && current !== "session") show("session");
+  var view = mode === "hw" ? "play" : mode;
+  if (current !== view) show(view);
   var chips = $("hChips"); chips.innerHTML = "";
   HMODES.forEach(function(x){ var b = el("button", x[0]===mode?"on":"", x[1]); b.onclick = function(){ setHudMode(x[0]); poke(); }; chips.appendChild(b); });
   var mid = $("hMid"), act = $("hAct"); mid.innerHTML = ""; act.innerHTML = "";
   function btn(label, cls, fn, id){ var b = el("button", cls||"", label); if (id) b.id = id; b.onclick = function(e){ e.stopPropagation(); fn(); poke(); hudTick(true); }; act.appendChild(b); return b; }
   returnTab();
-  if (mode === "session"){
+  if (HW.canvas && HW.canvas.parentNode === $("hTab")) hwAttach($("hwHost"));
+  if (mode === "hw"){
+    mid.innerHTML = "<div class='stat' style='padding:8px 18px'><div class='hwjudge' id='hHwJudge'></div><div class='tsum' id='hHwStats'></div></div>";
+    if (gp.score){ $("hTab").hidden = false; hwAttach($("hTab")); if (!HW.events.length) hwBuild(); }
+    else mid.innerHTML = "<div class='card2 line'>Pick a built-in song or a Guitar Pro file on the Play along page first.</div>";
+    btn("↺", "sec", hwRestart);
+    btn(HW.mode === "play" ? "🐢 Learn" : "🎸 Play along", "sec", function(){ hwSetMode(HW.mode === "play" ? "learn" : "play"); setHudMode("hw"); });
+    btn("▶ Start", "go", hwStart, "hHwGo");
+    hwStats(); hwButtons();
+  } else if (mode === "session"){
     mid.innerHTML = "<div><div class='big' id='hBig'></div><div class='bars' id='hBars'></div><div class='line' id='hLine' style='margin-top:10px'></div></div>";
     btn("Skip ▶", "sec", function(){ $("sessNext").click(); });
     btn("Start", "go", function(){ $("sessPlay").click(); }, "hGo");
@@ -1978,6 +2250,8 @@ function hudTick(force){
       setText("hHeard", (tuner.last.cents>0?"+":"")+tuner.last.cents+"¢"+(tuner.last.good ? " · in tune" : tuner.last.cents<0 ? " · tune up" : " · tune down")); }
     else if (!tuner.on){ setText("hBig", "–"); setText("hHeard", "Play one string"); }
     setText("hGo", tuner.on ? "Stop" : "Start");
+  } else if (m === "hw"){
+    setText("hCtx", gp.score ? (gp.score.title||"Song")+" · "+(HW.mode==="learn"?"Learn":"Play along")+" · "+$("gpSpeed").value+"%" : "Play along");
   } else if (m === "songs"){
     setText("hCtx", gp.score ? (gp.score.title||"Song")+" · "+$("gpSpeed").value+"%" : "Song");
     setText("hLine", gp.score ? $("gpPos").textContent : "");
@@ -2387,6 +2661,7 @@ function gpMsg(t, kind){ var m=$("gpMsg"); m.hidden=!t; m.className="msg"+(kind?
 function refreshLib(){
   return listFiles().then(function(files){
     var s = $("gpLib"); s.innerHTML = "<option value=''>Saved files ("+files.length+")…</option>";
+    SAMPLES.forEach(function(sm){ s.add(new Option("Built-in · "+sm.title, "builtin:"+sm.id)); });
     files.sort(function(a,b){ return a.name.localeCompare(b.name); }).forEach(function(f){ s.add(new Option(f.name, f.key)); });
     if (gp.key) s.value = gp.key;
   });
@@ -2442,7 +2717,7 @@ function initEngine(){
   $("gpEngine").textContent = useWorker ? "Audio: background thread" : "Audio: main thread (compatibility mode)";
   api.playerReady.on(function(){ gp.ready = true; hookSync(); applyMix(); setPlayBtn(); });
   api.soundFontLoaded && api.soundFontLoaded.on(function(){ window.__sfOK = true; if (!gp.ready && api.isReadyForPlayback){ gp.ready = true; applyMix(); } setPlayBtn(); });
-  api.playerStateChanged.on(function(e){ gp.playing = e.state===1; setPlayBtn(); setGate(gp.playing); });
+  api.playerStateChanged.on(function(e){ gp.playing = e.state===1; setPlayBtn(); setGate(gp.playing); if (!gp.playing && HW.mode === "play"){ HW.tick = hwNow(); HW.perf = performance.now(); } hwButtons(); });
   api.playerPositionChanged.on(function(e){
     $("gpPos").textContent = mmss(e.currentTime)+" / "+mmss(e.endTime);
     // the loop jumped back to its start: speed up a little if the speed-up loop is on
@@ -2450,12 +2725,16 @@ function initEngine(){
       gp.rampSpeed = Math.min(100, gp.rampSpeed+5); setSpeed(gp.rampSpeed); toast("Speed "+gp.rampSpeed+"%");
     }
     gp.lastTick = e.currentTick;
+    hwFollow(e);
   });
   api.scoreLoaded.on(function(score){ gp.score = score; fillTracks(score); fillNotes(score); });
   api.renderFinished.on(function(){ if (!gp.ready && api.isReadyForPlayback){ gp.ready = true; applyMix(); } setPlayBtn(); });
+  if (api.midiLoaded) api.midiLoaded.on(function(){ hwBuild(); hwButtons(); });
   if (api.midiLoaded) api.midiLoaded.on(function(){ if (!gp.ready && api.isReadyForPlayback){ gp.ready = true; applyMix(); } setPlayBtn(); });
   // the soundfont (inlined base64) is loaded once the player has been set up by the first render
-  api.renderFinished.on(function(){ loadSF(); });
+  api.renderFinished.on(function(){ gp.rendered = true; loadSF(); });
+  // the tab may be drawn while its page is hidden (alphaTab skips that), so load the sounds on their own too
+  setTimeout(loadSF, 400);
   return true;
 }
 // The player reports its position when it *produces* audio, not when it is heard (buffering plus the
@@ -2490,7 +2769,7 @@ function fallbackToMain(why){
   gp.mode = "main"; window.__sfOK = false; sfTries = 0; gp.ready = false;
   try { api.destroy(); } catch(e){}
   api = null; $("at").innerHTML = "";
-  if (gp.lastLoad){ var L = gp.lastLoad; loadBytes(L[0], L[1], L[2]); }
+  if (gp.reload) gp.reload();
   $("gpEngine").textContent = "Audio: main thread (compatibility mode)";
 }
 var sfBytes = null, sfTries = 0;
@@ -2564,7 +2843,11 @@ function loadBytes(bytes, name, key){
   var score;
   try { score = AT.importer.ScoreLoader.loadScoreFromBytes(bytes, api.settings); }
   catch(e){ gpMsg(name+" isn't a readable Guitar Pro file ("+((e&&e.message)||"unknown error")+").", "err"); return false; }
-  gp.key = key; gp.track = 0; gp.score = score; gp.lastLoad = [bytes, name, key];
+  return openScore(score, name, key, function(){ loadBytes(bytes, name, key); });
+}
+function openScore(score, name, key, reload){
+  if (!initEngine()) return false;
+  gp.key = key; gp.track = 0; gp.score = score; gp.reload = reload; HW.events = []; gp.rendered = false;
   // watchdog: if the background player hasn't loaded its sounds after 10 s, use the main-thread player
   if (gp.mode !== "main"){ clearTimeout(gp.wd); gp.wd = setTimeout(function(){ if (!window.__sfOK) fallbackToMain("timeout"); }, 10000); }
   var pick = pickTrack(score);   // the instrument track with the most notes (not the drums)
@@ -2601,6 +2884,7 @@ $("gpFile").onchange = function(){
 };
 function openSaved(key){
   if (!key) return;
+  if (/^builtin:/.test(key)){ loadSample(key.slice(8)); return; }
   getFile(key).then(function(f){
     if (!f){ gpMsg("That file isn't saved in this browser any more. Open it again.", "err"); return; }
     loadBytes(new Uint8Array(f.bytes), f.name, f.key);
@@ -2616,7 +2900,7 @@ $("gpLink").onchange = function(){
   var v = this.value; Object.keys(links).forEach(function(id){ if (links[id]===gp.key) delete links[id]; });
   if (v) links[v] = gp.key; store.set("links", links); renderSongPlan(); renderPlan(); toast(v?"Linked":"Unlinked");
 };
-$("gpTrack").onchange = function(){ if (!gp.score) return; gp.track = +this.value; applyView(gp.score); api.renderTracks([gp.score.tracks[gp.track]]); applyMix(); fillNotes(gp.score); };
+$("gpTrack").onchange = function(){ if (!gp.score) return; gp.track = +this.value; applyView(gp.score); api.renderTracks([gp.score.tracks[gp.track]]); applyMix(); fillNotes(gp.score); hwBuild(); hwButtons(); };
 $("gpView").onchange = function(){ if (!gp.score) return; applyView(gp.score); api.renderTracks([gp.score.tracks[gp.track]]); };
 $("gpZoom").onchange = function(){ if (!api) return; api.settings.display.scale = +this.value; api.updateSettings(); api.render(); };
 $("gpPlay").onclick = function(){ if (!api) return; stopAllMetro(); audio(); hookSync(); applyRange(); if (gp.playing) setGate(false); api.playPause(); };
@@ -2662,7 +2946,7 @@ $("gpRamp").onclick = function(){
   if (gp.ramp){ gp.loop = true; if (+$("gpSpeed").value >= 100) setSpeed(60); gp.rampSpeed = +$("gpSpeed").value; applyMix(); applyRange(); toast("Loop starts at "+gp.rampSpeed+"% and speeds up each time through"); }
   updateToggles();
 };
-viewHooks.songs = function(){ refreshLib(); refreshLinkSelect(); renderSongPlan(); };
+viewHooks.songs = function(){ refreshLib(); refreshLinkSelect(); renderSongPlan(); if (api && gp.score && !gp.rendered) setTimeout(function(){ try { api.render(); } catch(e){} }, 60); };
 
 // =========================================================================
 // LOG
@@ -2713,7 +2997,20 @@ $("bFile").onchange = function(){
 };
 viewHooks.log = renderLog;
 
+if (/[?&]debug\b/.test(location.search)) Object.defineProperty(window, "__gpApi", {get:function(){ return api; }});
+if (/[?&]debug\b/.test(location.search)) window.__hw = {HW:HW, hwNow:hwNow, Timing:Timing, SAMPLES:SAMPLES};
 if (/[?&]debug\b/.test(location.search)) window.__tt = {Mic:Mic, Metro:Metro, Timing:Timing, ac:function(){ return audio(); }, setTiming:setTiming, startCalib:startCalib};
+// play-along controls
+SAMPLES.forEach(function(sm){ $("hwSample").add(new Option(sm.lvl+" · "+sm.title, sm.id)); });
+$("hwSample").onchange = function(){ if (this.value){ loadSample(this.value); this.value = ""; } };
+$("hwPick").onclick = function(){ show("songs"); };
+$("hwModeBtns").addEventListener("click", function(e){ var b = e.target.closest("button"); if (b) hwSetMode(b.dataset.m); });
+$("hwMute").onchange = function(){ HW.mute = this.checked; hwApplyMute(); };
+$("hwHear").onchange = function(){ HW.hear = this.checked; };
+$("hwSpeed").oninput = function(){ setSpeed(+this.value); hwButtons(); };
+$("hwZoom").onchange = function(){ HW.pxPerBeat = +this.value; };
+$("hwGo").onclick = hwStart; $("hwRestart").onclick = hwRestart;
+viewHooks.play = function(){ hwAttach($("hwHost")); if (gp.score && !HW.events.length) hwBuild(); hwButtons(); hwStats(); };
 // timing trainer controls (wired here, after the timing module is defined)
 makeLane($("tmLaneHost"));
 $("tmToggle").onclick = function(){ setTiming(!Timing.on); };
