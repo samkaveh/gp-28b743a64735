@@ -243,6 +243,7 @@ th{color:var(--dim);font-weight:500;border-top:none}
 .hwjudge.on{color:var(--green)} .hwjudge.near{color:var(--amber2)} .hwjudge.off{color:#ff8a78}
 .mirror .hwjudge{font-size:28px;text-shadow:0 2px 6px #000;margin:0}
 .mirror .tabstrip .hwcanvas{height:100%}
+.mirror .tabstrip.clear{background:transparent;backdrop-filter:none;-webkit-backdrop-filter:none}
 @media (max-width:520px){.how{margin-left:0}}
 @media (prefers-reduced-motion:reduce){.viz *{animation:none!important}}
 @media (max-width:520px){.bigtime{font-size:46px}.bpm{font-size:54px}.months button b{font-size:15px}}
@@ -1876,7 +1877,7 @@ var SAMPLES = [
 ];
 var HW = {mode:"play", events:[], idx:0, playing:false, tick:0, perf:0, rate:0, score:0, streak:0, best:0, hits:0, judged:0,
   pending:null, waiting:false, lastJ:null, pxPerBeat:150, canvas:null, ctx:null, mute:false, hear:true, raf:0, tempo:[], dpr:1};
-var LANE_COL = ["#c77dff","#4cc9f0","#7cc47f","#f2a33a","#ffd166","#e2553f","#bbbbbb"];
+var LANE_COL = ["#c77dff","#4cc9f0","#ff8fab","#f2a33a","#ffd166","#e2553f","#bbbbbb"];   // green is kept for "hit"
 // Build the list of note events from the player's playback map (follows repeats) or, before it exists, the score itself.
 function hwBuild(){
   HW.events = []; HW.tempo = []; HW.idx = 0;
@@ -1996,14 +1997,18 @@ function hwDraw(){
   var now = hwNow(), n = HW.nStr || 6, top = 10*d, laneH = (H - 20*d)/n, hitX = W*0.18;
   var pxPerTick = HW.pxPerBeat*d/960, minT = now - hitX/pxPerTick, maxT = now + (W-hitX)/pxPerTick;
   c.clearRect(0,0,W,H);
-  c.fillStyle = "rgba(15,13,11,0.72)"; c.fillRect(0,0,W,H);
+  // over the camera (mirror) the highway is see-through, so your hand and fretboard stay visible
+  var clear = HW.canvas.parentNode && HW.canvas.parentNode.id === "hTab";
+  if (!clear){ c.fillStyle = "rgba(15,13,11,0.72)"; c.fillRect(0,0,W,H); }
   // strings
-  for (var s=0; s<n; s++){ var y = top + (s+0.5)*laneH; c.strokeStyle = "rgba(255,255,255,"+(0.18+s*0.03)+")"; c.lineWidth = (1+s*0.35)*d; c.beginPath(); c.moveTo(0,y); c.lineTo(W,y); c.stroke();
-    c.fillStyle = "rgba(255,255,255,.45)"; c.font = (11*d)+"px system-ui"; c.fillText(nname(((gp.score && gp.score.tracks[gp.track].staves[0].tuning) || [64,59,55,50,45,40])[s] || 40), 4*d, y - 4*d); }
+  for (var s=0; s<n; s++){ var y = top + (s+0.5)*laneH;
+    if (clear){ c.strokeStyle = "rgba(0,0,0,.35)"; c.lineWidth = (2.5+s*0.35)*d; c.beginPath(); c.moveTo(0,y); c.lineTo(W,y); c.stroke(); }
+    c.strokeStyle = "rgba(255,255,255,"+(clear ? 0.38+s*0.04 : 0.18+s*0.03)+")"; c.lineWidth = (1+s*0.35)*d; c.beginPath(); c.moveTo(0,y); c.lineTo(W,y); c.stroke();
+    c.fillStyle = "rgba(255,255,255,.7)"; c.font = (11*d)+"px system-ui"; if (clear){ c.shadowColor = "rgba(0,0,0,.8)"; c.shadowBlur = 3*d; } c.fillText(nname(((gp.score && gp.score.tracks[gp.track].staves[0].tuning) || [64,59,55,50,45,40])[s] || 40), 4*d, y - 4*d); c.shadowBlur = 0; }
   // bar lines
-  (HW.barTicks||[]).forEach(function(bt){ if (bt < minT || bt > maxT) return; var x = hitX + (bt-now)*pxPerTick; c.fillStyle = "rgba(255,255,255,.14)"; c.fillRect(x, top, 2*d, laneH*n); });
+  (HW.barTicks||[]).forEach(function(bt){ if (bt < minT || bt > maxT) return; var x = hitX + (bt-now)*pxPerTick; c.fillStyle = clear ? "rgba(255,255,255,.28)" : "rgba(255,255,255,.14)"; c.fillRect(x, top, 2*d, laneH*n); });
   // hit line
-  c.fillStyle = "rgba(242,163,58,.25)"; c.fillRect(hitX-14*d, top, 28*d, laneH*n);
+  c.fillStyle = clear ? "rgba(242,163,58,.14)" : "rgba(242,163,58,.25)"; c.fillRect(hitX-14*d, top, 28*d, laneH*n);
   c.fillStyle = "#f2a33a"; c.fillRect(hitX-1.5*d, top-6*d, 3*d, laneH*n+12*d);
   // notes (find the first visible with a moving index)
   var ev = HW.events, pn = performance.now();
@@ -2019,6 +2024,7 @@ function hwDraw(){
       if (len > gw){ c.fillStyle = col; c.globalAlpha = e.state === 3 ? 0.15 : 0.35; c.fillRect(x, y - 3*d, len, 6*d); c.globalAlpha = 1; }
       var fill = e.state === 1 || e.state === 2 ? "#7cc47f" : e.state === 3 ? "#5a4a4a" : col;
       rr(c, x - gw/2, y - gh/2, gw, gh, 8*d); c.fillStyle = fill; c.fill();
+      if (clear){ c.strokeStyle = "rgba(0,0,0,.55)"; c.lineWidth = 2*d; c.stroke(); }
       if (e.flash && pn - e.flash < 300){ c.strokeStyle = "rgba(255,255,255,"+(1-(pn-e.flash)/300)+")"; c.lineWidth = 4*d; rr(c, x-gw/2-4*d, y-gh/2-4*d, gw+8*d, gh+8*d, 10*d); c.stroke(); }
       c.fillStyle = e.state === 3 ? "#bbb" : "#111"; c.font = "800 "+Math.round(gh*0.62)+"px ui-monospace,Menlo,monospace"; c.textAlign = "center"; c.textBaseline = "middle";
       c.fillText(nt.dead ? "×" : String(nt.fret), x, y + 1*d); c.textAlign = "start"; c.textBaseline = "alphabetic";
@@ -2171,11 +2177,11 @@ function setHudMode(mode){
   HMODES.forEach(function(x){ var b = el("button", x[0]===mode?"on":"", x[1]); b.onclick = function(){ setHudMode(x[0]); poke(); }; chips.appendChild(b); });
   var mid = $("hMid"), act = $("hAct"); mid.innerHTML = ""; act.innerHTML = "";
   function btn(label, cls, fn, id){ var b = el("button", cls||"", label); if (id) b.id = id; b.onclick = function(e){ e.stopPropagation(); fn(); poke(); hudTick(true); }; act.appendChild(b); return b; }
-  returnTab();
+  returnTab(); $("hTab").classList.remove("clear");
   if (HW.canvas && HW.canvas.parentNode === $("hTab")) hwAttach($("hwHost"));
   if (mode === "hw"){
     mid.innerHTML = "<div class='stat' style='padding:8px 18px'><div class='hwjudge' id='hHwJudge'></div><div class='tsum' id='hHwStats'></div></div>";
-    if (gp.score){ $("hTab").hidden = false; hwAttach($("hTab")); if (!HW.events.length) hwBuild(); }
+    if (gp.score){ $("hTab").hidden = false; $("hTab").classList.add("clear"); hwAttach($("hTab")); if (!HW.events.length) hwBuild(); }
     else mid.innerHTML = "<div class='card2 line'>Pick a built-in song or a Guitar Pro file on the Play along page first.</div>";
     btn("↺", "sec", hwRestart);
     btn(HW.mode === "play" ? "🐢 Learn" : "🎸 Play along", "sec", function(){ hwSetMode(HW.mode === "play" ? "learn" : "play"); setHudMode("hw"); });
