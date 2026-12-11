@@ -2150,12 +2150,24 @@ function setPlayBtn(){
   var b = $("gpPlay"), ok = gp.ready && api && api.score;
   b.disabled = !ok; b.textContent = !gp.ready ? "Loading sounds…" : gp.playing ? "❚❚ Pause" : "▶ Play";
 }
+function trackStats(score){
+  return score.tracks.map(function(t){
+    var n = 0, first = 0, perc = t.isPercussion || (t.playbackInfo && t.playbackInfo.primaryChannel === 9);
+    t.staves.forEach(function(st){ st.bars.forEach(function(bar, bi){ bar.voices.forEach(function(v){ v.beats.forEach(function(be){ if (!be.isRest && be.notes.length){ n++; if (!first || bi+1 < first) first = bi+1; } }); }); }); });
+    return {notes:n, first:first, perc:perc};
+  });
+}
+function pickTrack(score){
+  var st = trackStats(score), best = 0, bestN = -1;
+  st.forEach(function(x, i){ if (!x.perc && x.notes > bestN){ bestN = x.notes; best = i; } });
+  return best;
+}
 function fillTracks(score){
   var s = $("gpTrack"); s.innerHTML="";
-  score.tracks.forEach(function(t,i){ s.add(new Option((i+1)+". "+(t.name||"Track"), i)); });
-  // prefer a guitar track
-  var pick = 0; score.tracks.some(function(t,i){ if (/guit|gtr|lead|rhythm/i.test(t.name||"")) { pick=i; return true; } return false; });
-  s.value = gp.track < score.tracks.length ? gp.track : pick;
+  var stats = trackStats(score);
+  score.tracks.forEach(function(t,i){ var x = stats[i];
+    s.add(new Option((i+1)+". "+(t.name||"Track")+(x.perc ? " (drums)" : "")+(x.notes ? (x.first > 1 ? " · starts bar "+x.first : "") : " · empty"), i)); });
+  s.value = gp.track < score.tracks.length ? gp.track : pickTrack(score);
   var n = score.masterBars.length; $("gpFrom").max = $("gpTo").max = n; $("gpFrom").value = 1; $("gpTo").value = n;
   var tempo = score.tempo || 120; $("gpBpmShow").textContent = "♩="+tempo;
 }
@@ -2167,7 +2179,7 @@ function loadBytes(bytes, name, key){
   gp.key = key; gp.track = 0; gp.score = score; gp.lastLoad = [bytes, name, key];
   // watchdog: if the background player hasn't loaded its sounds after 10 s, use the main-thread player
   if (gp.mode !== "main"){ clearTimeout(gp.wd); gp.wd = setTimeout(function(){ if (!window.__sfOK) fallbackToMain("timeout"); }, 10000); }
-  var pick = 0; score.tracks.some(function(t,i){ if (/guit|gtr|lead|rhythm/i.test(t.name||"")) { pick=i; return true; } return false; });
+  var pick = pickTrack(score);   // the instrument track with the most notes (not the drums)
   gp.track = pick; applyView(score);
   api.renderScore(score, [pick]);
   gp.loop=false; gp.rampSpeed=null; updateToggles();
